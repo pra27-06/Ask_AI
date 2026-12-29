@@ -1,4 +1,5 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const sqlite3 = require("sqlite3");
 const { open } = require("sqlite");
@@ -10,7 +11,10 @@ async function getDb() {
 
   const configuredPath = process.env.DB_PATH;
   const filename =
-    configuredPath || path.join(__dirname, "../data/askai.sqlite");
+    configuredPath ||
+    (process.env.VERCEL
+      ? path.join(os.tmpdir(), "askai.sqlite")
+      : path.join(__dirname, "../data/askai.sqlite"));
 
   if (filename !== ":memory:") {
     fs.mkdirSync(path.dirname(filename), { recursive: true });

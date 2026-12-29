@@ -291,12 +291,14 @@ function createApp() {
   return app;
 }
 
+const app = createApp();
+
 if (require.main === module) {
   const PORT = process.env.PORT || 5000;
-  const app = createApp();
   app.listen(PORT, () => {
     console.log(`🚀 Server Running on ${PORT}`);
   });
 }
 
-module.exports = { createApp };
+module.exports = app;
+module.exports.createApp = createApp;

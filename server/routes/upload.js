@@ -1,6 +1,7 @@
 const express = require("express");
 const multer = require("multer");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { PDFParse } = require("pdf-parse");
 
@@ -14,7 +15,9 @@ const { isBlocked, funnyReply } = require("../utils/safety");
 
 const router = express.Router();
 
-const uploadsDir = path.join(__dirname, "../uploads");
+const uploadsDir = process.env.VERCEL
+  ? path.join(os.tmpdir(), "askai-uploads")
+  : path.join(__dirname, "../uploads");
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 const ALLOWED_IMAGE_TYPES = new Set([
