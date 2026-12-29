@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PDFParse } from "pdf-parse";
 
 import {
   analyzeImage,
@@ -106,6 +105,10 @@ function parseHistory(rawHistory) {
 }
 
 async function extractPdfContent(filePath) {
+  if (typeof globalThis.DOMMatrix === "undefined") {
+    globalThis.DOMMatrix = class DOMMatrix {};
+  }
+  const { PDFParse } = await import("pdf-parse");
   const buffer = fs.readFileSync(filePath);
   const parser = new PDFParse({ data: buffer });
   try {
