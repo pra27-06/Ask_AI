@@ -1,8 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import api from "../services/api";
 import AttachmentMenu from "./AttachmentMenu";
 import FilePreview from "./FilePreview";
+import MicButton from "./MicButton";
+import PromptCompareCard from "./PromptCompareCard";
+import PromptEnhancerControls from "./PromptEnhancerControls";
+import PromptTemplatesMenu from "./PromptTemplatesMenu";
+import { usePromptEnhancer } from "../hooks/usePromptEnhancer";
+import { useSpeechToText } from "../hooks/useSpeechToText";
 import { validateAttachment } from "../utils/files";
 
 const STARTER_PROMPTS = [
@@ -17,20 +22,45 @@ function SearchBox() {
   const [prompt, setPrompt] = useState("");
   const [image, setImage] = useState(null);
   const [pdf, setPdf] = useState(null);
-  const [error, setError] = useState("");
+  const [fileError, setFileError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
-
-  const [enhancing, setEnhancing] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const {
+    mode,
+    setMode,
+    autoDetectedCoding,
+    enhancing,
+    canUndo,
+    previousPrompt,
+    enhancedPrompt,
+    showCompare,
+    toggleCompare,
+    enhanceError,
+    handlePromptInputChange,
+    enhance,
+    undo,
+    resetUndo,
+  } = usePromptEnhancer();
+
+  function updatePrompt(nextText) {
+    setPrompt(nextText);
+    handlePromptInputChange(nextText);
+  }
+
+  const { listening, speechError, toggleListening, stopListening } =
+    useSpeechToText({
+      onTranscript: updatePrompt,
+    });
 
   function applyAttachment(file) {
     const check = validateAttachment(file);
     if (!check.valid) {
-      setError(check.error);
+      setFileError(check.error);
       return;
     }
 
-    setError("");
+    setFileError("");
     if (check.kind === "pdf") {
       setPdf(file);
       setImage(null);
@@ -59,35 +89,12 @@ function SearchBox() {
     }
   }
 
-  async function handleEnhance() {
-    if (!prompt.trim()) return;
-
-    try {
-      setError("");
-      setEnhancing(true);
-
-      const res = await api.post("/enhance", { prompt });
-
-      if (res.data?.success && res.data?.enhanced) {
-        setPrompt(res.data.enhanced);
-      } else {
-        setError(res.data?.message || "Unable to enhance prompt.");
-      }
-    } catch (err) {
-      console.error(err);
-      setError(
-        err.response?.data?.message ||
-          "Unable to enhance prompt. Make sure the backend server is running."
-      );
-    } finally {
-      setEnhancing(false);
-    }
-  }
-
   function handleAskAI() {
     if (!prompt.trim() && !image && !pdf) return;
 
-    setError("");
+    stopListening();
+    setFileError("");
+    resetUndo();
     setLoading(true);
 
     navigate("/chat", {
@@ -107,6 +114,7 @@ function SearchBox() {
   }
 
   const activeFile = image || pdf;
+  const displayError = fileError || enhanceError || speechError;
 
   return (
     <div className="w-full flex justify-center px-4 sm:px-6 py-6">
@@ -123,16 +131,26 @@ function SearchBox() {
         <textarea
           rows={6}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => updatePrompt(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Describe your problem, drop an Image or PDF here, or try a starter prompt below..."
-          className="w-full bg-transparent resize-none outline-none text-zinc-900 dark:text-white text-base sm:text-lg placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+          placeholder="Describe your idea, click 🎙 Mic to speak, pick a style & ✨ Enhance Prompt, or drop an Image / PDF..."
+          className={`w-full bg-transparent resize-none outline-none text-zinc-900 dark:text-white text-base sm:text-lg placeholder:text-zinc-400 dark:placeholder:text-zinc-500 transition-opacity ${
+            enhancing ? "opacity-60" : "opacity-100"
+          }`}
         />
 
         {isDragging && (
           <p className="mt-2 text-sm text-cyan-500 font-medium">
             Drop your Image or PDF here to attach it...
           </p>
+        )}
+
+        {showCompare && (
+          <PromptCompareCard
+            original={previousPrompt}
+            enhanced={enhancedPrompt}
+            onClose={toggleCompare}
+          />
         )}
 
         <FilePreview
@@ -143,30 +161,52 @@ function SearchBox() {
           }}
         />
 
-        {error && <p className="mt-3 text-sm text-red-500">{error}</p>}
+        {displayError && (
+          <p className="mt-3 text-sm text-red-500">{displayError}</p>
+        )}
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-          <AttachmentMenu
-            onImageSelect={applyAttachment}
-            onPdfSelect={applyAttachment}
-            disabled={enhancing || loading}
-          />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <AttachmentMenu
+              onImageSelect={applyAttachment}
+              onPdfSelect={applyAttachment}
+              disabled={enhancing || loading}
+            />
+            <MicButton
+              listening={listening}
+              disabled={enhancing || loading}
+              onClick={() => toggleListening(prompt)}
+            />
+            <PromptTemplatesMenu
+              currentPrompt={prompt}
+              disabled={enhancing || loading}
+              onSelectTemplate={(tplPrompt) => {
+                resetUndo();
+                updatePrompt(tplPrompt);
+              }}
+            />
+          </div>
 
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={handleEnhance}
-              disabled={enhancing || !prompt.trim()}
-              className="px-5 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-medium disabled:opacity-50 transition-all duration-200"
-            >
-              {enhancing ? "✨ Enhancing..." : "✨ Enhance Prompt"}
-            </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <PromptEnhancerControls
+              mode={mode}
+              onModeChange={setMode}
+              autoDetectedCoding={autoDetectedCoding}
+              enhancing={enhancing}
+              canUndo={canUndo}
+              showCompare={showCompare}
+              onToggleCompare={toggleCompare}
+              canEnhance={Boolean(prompt.trim())}
+              onEnhance={() => enhance(prompt, setPrompt)}
+              onUndo={() => undo(setPrompt)}
+              disabled={loading}
+            />
 
             <button
               type="button"
               onClick={handleAskAI}
-              disabled={loading || (!prompt.trim() && !activeFile)}
-              className="px-6 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-semibold disabled:opacity-50 transition-all duration-200 shadow-lg shadow-cyan-500/20"
+              disabled={loading || enhancing || (!prompt.trim() && !activeFile)}
+              className="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-semibold disabled:opacity-50 transition-all duration-200 shadow-lg shadow-cyan-500/20"
             >
               {loading ? "🚀 Loading..." : "🚀 Ask AI"}
             </button>
@@ -179,7 +219,10 @@ function SearchBox() {
             <button
               key={sample}
               type="button"
-              onClick={() => setPrompt(sample)}
+              onClick={() => {
+                resetUndo();
+                updatePrompt(sample);
+              }}
               className="text-xs px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-zinc-100/80 dark:bg-zinc-800/70 hover:border-cyan-400 text-zinc-700 dark:text-zinc-300 transition"
             >
               {sample}
@@ -189,34 +232,34 @@ function SearchBox() {
 
         <div className="mt-6 border-t border-zinc-200 dark:border-zinc-700/80 pt-5">
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-3">
-            💡 Tips • Press Ctrl+Enter to send
+            💡 Tips • Press Ctrl+Enter to send • Use 🎙 Mic to dictate commands
           </p>
 
           <div className="grid md:grid-cols-3 gap-3">
             <div className="rounded-xl bg-zinc-100/80 dark:bg-zinc-800/70 p-3.5 border border-zinc-200 dark:border-zinc-700">
-              <p className="text-cyan-600 dark:text-cyan-400 font-semibold">
-                Better Prompts
+              <p className="text-purple-600 dark:text-purple-400 font-semibold">
+                Smart Prompt Enhancer
               </p>
               <p className="text-zinc-600 dark:text-zinc-400 text-sm mt-1">
-                Enhance your prompt before asking AI.
+                Auto-detects coding prompts, compares before/after, and saves templates.
               </p>
             </div>
 
             <div className="rounded-xl bg-zinc-100/80 dark:bg-zinc-800/70 p-3.5 border border-zinc-200 dark:border-zinc-700">
               <p className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                Upload Files
+                Voice &amp; Multimodal Files
               </p>
               <p className="text-zinc-600 dark:text-zinc-400 text-sm mt-1">
-                Drag & drop or browse PDFs and Images (up to 20 MB).
+                Speak commands with Mic or upload Images &amp; text/scanned PDFs.
               </p>
             </div>
 
             <div className="rounded-xl bg-zinc-100/80 dark:bg-zinc-800/70 p-3.5 border border-zinc-200 dark:border-zinc-700">
-              <p className="text-purple-600 dark:text-purple-400 font-semibold">
-                Smart Answers
+              <p className="text-cyan-600 dark:text-cyan-400 font-semibold">
+                Real-Time Streaming
               </p>
               <p className="text-zinc-600 dark:text-zinc-400 text-sm mt-1">
-                Short by default. Detailed when requested.
+                Watch Gemini 2.5 Flash stream Markdown &amp; code with Edit &amp; Regenerate.
               </p>
             </div>
           </div>

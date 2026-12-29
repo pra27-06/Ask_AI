@@ -1,12 +1,31 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
-import api from "../services/api";
+import api, {
+  deleteServerSession,
+  fetchServerSessions,
+  saveServerSession,
+  streamChat,
+} from "../services/api";
 
 import ChatBubble from "../components/ChatBubble";
 import ChatInput from "../components/ChatInput";
+import ChatSidebar from "../components/ChatSidebar";
 import TypingLoader from "../components/TypingLoader";
 import ThemeToggle from "../components/ThemeToggle";
 import { MAX_FILE_SIZE_BYTES } from "../utils/files";
+import {
+  PERSONA_OPTIONS,
+  createEmptySession,
+  createMessageId,
+  deriveSessionTitle,
+  exportSessionToMarkdown,
+  loadActiveSessionId,
+  loadSessions,
+  nowMs,
+  saveActiveSessionId,
+  saveSessions,
+  sortSessions,
+} from "../utils/chatStorage";
 
 const EMPTY_CHAT_SUGGESTIONS = [
   "Summarize the difference between REST and GraphQL",
@@ -14,61 +33,305 @@ const EMPTY_CHAT_SUGGESTIONS = [
   "Help me craft a prompt for system architecture review",
 ];
 
+function getInitialChatState(hasIncomingNavState) {
+  const saved = loadSessions();
+
+  if (hasIncomingNavState) {
+    const fresh = createEmptySession();
+    return {
+      sessions: sortSessions([fresh, ...saved]),
+      activeId: fresh.id,
+    };
+  }
+
+  if (saved.length > 0) {
+    const savedActive = loadActiveSessionId();
+    const validActive = saved.some((s) => s.id === savedActive)
+      ? savedActive
+      : saved[0].id;
+    return {
+      sessions: sortSessions(saved),
+      activeId: validActive,
+    };
+  }
+
+  const initial = createEmptySession();
+  return {
+    sessions: [initial],
+    activeId: initial.id,
+  };
+}
+
 function Chat() {
   const location = useLocation();
-
   const initialPrompt = location.state?.prompt || "";
   const initialImage = location.state?.image || null;
   const initialPdf = location.state?.pdf || null;
+  const hasIncomingNavState = Boolean(
+    initialPrompt.trim() || initialImage || initialPdf
+  );
 
-  const [messages, setMessages] = useState([]);
+  const [initialState] = useState(() =>
+    getInitialChatState(hasIncomingNavState)
+  );
+  const [sessions, setSessions] = useState(initialState.sessions);
+  const [activeSessionId, setActiveSessionId] = useState(initialState.activeId);
+
   const [loading, setLoading] = useState(false);
-  const [documentContext, setDocumentContext] = useState(null);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [hasFirstToken, setHasFirstToken] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
 
-  const messagesRef = useRef([]);
-  const documentContextRef = useRef(null);
+  const sessionsRef = useRef(sessions);
+  const activeSessionIdRef = useRef(activeSessionId);
+  const abortControllerRef = useRef(null);
   const bottomRef = useRef(null);
-  const firstLoad = useRef(false);
+  const firstLoadRef = useRef(false);
 
-  useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
+  const activeSession =
+    sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  const messages = activeSession?.messages || [];
+  const documentContext = activeSession?.documentContext || null;
+  const activePersona = activeSession?.persona || "general";
 
-  useEffect(() => {
-    documentContextRef.current = documentContext;
-  }, [documentContext]);
+  function updateSessionById(
+    sessionId,
+    updater,
+    { persistRemote = false } = {}
+  ) {
+    let targetAfterUpdate = null;
+    setSessions((prev) => {
+      const updated = sortSessions(
+        prev.map((session) => {
+          if (session.id !== sessionId) return session;
+          targetAfterUpdate = updater(session);
+          return targetAfterUpdate;
+        })
+      );
+      sessionsRef.current = updated;
+      return updated;
+    });
 
-  useEffect(() => {
-    const initialAttachment = initialImage || initialPdf;
-    if (!firstLoad.current && (initialPrompt.trim() || initialAttachment)) {
-      firstLoad.current = true;
-      const starterPrompt =
-        initialPrompt.trim() ||
-        (initialImage
-          ? "Analyze this image in detail."
-          : "Summarize this PDF document and list the key points.");
-
-      sendMessage(starterPrompt, initialAttachment);
+    if (
+      persistRemote &&
+      targetAfterUpdate &&
+      targetAfterUpdate.messages.length > 0
+    ) {
+      saveServerSession(targetAfterUpdate);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+  function handleNewChat() {
+    if (loading || isStreaming) return;
+    const fresh = createEmptySession();
+    setSessions((prev) => sortSessions([fresh, ...prev]));
+    setActiveSessionId(fresh.id);
+  }
+
+  function handleSelectSession(sessionId) {
+    if (loading || isStreaming) return;
+    setActiveSessionId(sessionId);
+  }
+
+  function handleDeleteSession(sessionId) {
+    if ((loading || isStreaming) && sessionId === activeSessionId) return;
+
+    deleteServerSession(sessionId);
+
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== sessionId);
+      if (remaining.length === 0) {
+        const fresh = createEmptySession();
+        setActiveSessionId(fresh.id);
+        return [fresh];
+      }
+
+      if (sessionId === activeSessionId) {
+        setActiveSessionId(remaining[0].id);
+      }
+
+      return sortSessions(remaining);
+    });
+  }
+
+  function handleRenameSession(sessionId, newTitle) {
+    updateSessionById(
+      sessionId,
+      (s) => ({
+        ...s,
+        title: newTitle,
+        updatedAt: nowMs(),
+      }),
+      { persistRemote: true }
+    );
+  }
+
+  function handleTogglePinSession(sessionId) {
+    updateSessionById(
+      sessionId,
+      (s) => ({
+        ...s,
+        pinned: !s.pinned,
+      }),
+      { persistRemote: true }
+    );
+  }
+
+  function handleClearCurrentChat() {
+    if (loading || isStreaming || !activeSession) return;
+    deleteServerSession(activeSession.id);
+    updateSessionById(activeSession.id, (s) => ({
+      ...s,
+      title: "New Chat",
+      messages: [],
+      documentContext: null,
+      updatedAt: nowMs(),
+    }));
+  }
+
+  function handleStopGenerating() {
+    abortControllerRef.current?.abort();
+  }
+
+  async function streamReplyIntoSession({
+    sessionId,
+    prompt,
+    historySnapshot,
+    baseMessages,
+    documentContext: docCtx,
+    persona,
+  }) {
+    const assistantMsgId = createMessageId("ai");
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const startedAt = nowMs();
+
+    updateSessionById(sessionId, (s) => {
+      const nextMessages = [
+        ...baseMessages,
+        {
+          id: assistantMsgId,
+          sender: "ai",
+          message: "",
+          isStreaming: true,
+        },
+      ];
+      return {
+        ...s,
+        title:
+          s.title && s.title !== "New Chat"
+            ? s.title
+            : deriveSessionTitle(nextMessages),
+        messages: nextMessages,
+        updatedAt: nowMs(),
+      };
+    });
+
+    setLoading(true);
+    setIsStreaming(true);
+    setHasFirstToken(false);
+
+    try {
+      let receivedAnyToken = false;
+
+      await streamChat({
+        prompt,
+        history: historySnapshot,
+        documentContext: docCtx,
+        persona,
+        signal: controller.signal,
+        onToken: (token) => {
+          if (!receivedAnyToken) {
+            receivedAnyToken = true;
+            setHasFirstToken(true);
+          }
+
+          updateSessionById(sessionId, (s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, message: `${m.message}${token}` }
+                : m
+            ),
+            updatedAt: nowMs(),
+          }));
+        },
+      });
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        console.error(err);
+        const errMsg =
+          err.message ||
+          "Something went wrong. Please check if the backend server is running.";
+
+        updateSessionById(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  message: m.message
+                    ? `${m.message}\n\n⚠️ ${errMsg}`
+                    : `⚠️ ${errMsg}`,
+                }
+              : m
+          ),
+          updatedAt: nowMs(),
+        }));
+      }
+    } finally {
+      const elapsedMs = Math.max(0, nowMs() - startedAt);
+
+      updateSessionById(
+        sessionId,
+        (s) => ({
+          ...s,
+          messages: s.messages
+            .map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, isStreaming: false, durationMs: elapsedMs }
+                : m
+            )
+            .filter(
+              (m) => m.id !== assistantMsgId || m.message.trim().length > 0
+            ),
+          updatedAt: nowMs(),
+        }),
+        { persistRemote: true }
+      );
+
+      abortControllerRef.current = null;
+      setLoading(false);
+      setIsStreaming(false);
+      setHasFirstToken(false);
+    }
+  }
 
   async function sendMessage(text, file = null) {
     const cleanText = (text || "").trim();
     if (!cleanText && !file) return;
 
+    const targetSessionId = activeSessionIdRef.current;
+    const currentSession =
+      sessionsRef.current.find((s) => s.id === targetSessionId) ||
+      sessionsRef.current[0];
+
+    if (!currentSession) return;
+
     if (file && file.size > MAX_FILE_SIZE_BYTES) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: "ai",
-          message: `⚠️ **${file.name}** exceeds the 20 MB upload limit.`,
-        },
-      ]);
+      updateSessionById(currentSession.id, (s) => ({
+        ...s,
+        messages: [
+          ...s.messages,
+          {
+            sender: "ai",
+            message: `⚠️ **${file.name}** exceeds the 20 MB upload limit.`,
+          },
+        ],
+        updatedAt: nowMs(),
+      }));
       return;
     }
 
@@ -78,7 +341,7 @@ function Chat() {
         : "image"
       : null;
 
-    const historySnapshot = messagesRef.current.map((m) => ({
+    const historySnapshot = currentSession.messages.map((m) => ({
       sender: m.sender,
       message: m.message,
     }));
@@ -90,181 +353,392 @@ function Chat() {
       attachmentType,
     };
 
-    const nextMessages = [...messagesRef.current, userMsg];
-    messagesRef.current = nextMessages;
-    setMessages(nextMessages);
-    setLoading(true);
+    if (file) {
+      const startedAt = nowMs();
 
-    try {
-      let res;
+      updateSessionById(currentSession.id, (s) => {
+        const nextMessages = [...s.messages, userMsg];
+        return {
+          ...s,
+          title:
+            s.title && s.title !== "New Chat"
+              ? s.title
+              : deriveSessionTitle(nextMessages),
+          messages: nextMessages,
+          updatedAt: nowMs(),
+        };
+      });
 
-      if (file) {
+      setLoading(true);
+      setHasFirstToken(false);
+
+      try {
         const formData = new FormData();
         formData.append("prompt", cleanText);
         formData.append("file", file);
         formData.append("history", JSON.stringify(historySnapshot));
 
-        res = await api.post("/upload", formData);
+        const res = await api.post("/upload", formData);
+        const elapsedMs = Math.max(0, nowMs() - startedAt);
 
-        if (res.data?.fileInfo?.type === "pdf") {
-          const nextDocCtx = res.data.extractedText
-            ? {
-                filename: res.data.fileInfo.name,
-                pages: res.data.fileInfo.pages,
-                text: res.data.extractedText,
-              }
-            : null;
-          documentContextRef.current = nextDocCtx;
-          setDocumentContext(nextDocCtx);
-        }
-      } else {
-        res = await api.post("/chat", {
-          prompt: cleanText,
-          history: historySnapshot,
-          documentContext: documentContextRef.current,
-        });
+        const nextDocCtx =
+          res.data?.fileInfo?.type === "pdf"
+            ? res.data.extractedText
+              ? {
+                  filename: res.data.fileInfo.name,
+                  pages: res.data.fileInfo.pages,
+                  text: res.data.extractedText,
+                }
+              : null
+            : currentSession.documentContext;
+
+        const replyText =
+          res.data?.reply || "⚠️ Received an empty response from the server.";
+
+        updateSessionById(
+          currentSession.id,
+          (s) => ({
+            ...s,
+            documentContext: nextDocCtx,
+            messages: [
+              ...s.messages,
+              { sender: "ai", message: replyText, durationMs: elapsedMs },
+            ],
+            updatedAt: nowMs(),
+          }),
+          { persistRemote: true }
+        );
+      } catch (err) {
+        console.error(err);
+        const errMsg =
+          err.response?.data?.message ||
+          err.message ||
+          "Something went wrong. Please check if the backend server is running.";
+
+        updateSessionById(
+          currentSession.id,
+          (s) => ({
+            ...s,
+            messages: [...s.messages, { sender: "ai", message: `⚠️ ${errMsg}` }],
+            updatedAt: nowMs(),
+          }),
+          { persistRemote: true }
+        );
+      } finally {
+        setLoading(false);
       }
 
-      const replyText =
-        res.data?.reply || "⚠️ Received an empty response from the server.";
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: "ai",
-          message: replyText,
-        },
-      ]);
-    } catch (err) {
-      console.error(err);
-      const errMsg =
-        err.response?.data?.message ||
-        err.message ||
-        "Something went wrong. Please check if the backend server is running.";
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: "ai",
-          message: `⚠️ ${errMsg}`,
-        },
-      ]);
-    } finally {
-      setLoading(false);
+      return;
     }
+
+    await streamReplyIntoSession({
+      sessionId: currentSession.id,
+      prompt: cleanText,
+      historySnapshot,
+      baseMessages: [...currentSession.messages, userMsg],
+      documentContext: currentSession.documentContext,
+      persona: currentSession.persona || "general",
+    });
   }
 
-  function handleClearChat() {
-    messagesRef.current = [];
-    documentContextRef.current = null;
-    setMessages([]);
-    setDocumentContext(null);
+  async function handleRegenerate(aiMsgIndex) {
+    if (loading || isStreaming || !activeSession) return;
+
+    let userIndex = -1;
+    for (let i = aiMsgIndex - 1; i >= 0; i--) {
+      if (activeSession.messages[i]?.sender === "user") {
+        userIndex = i;
+        break;
+      }
+    }
+    if (userIndex === -1) return;
+
+    const targetUserMsg = activeSession.messages[userIndex];
+    const baseMessages = activeSession.messages.slice(0, userIndex + 1);
+    const historySnapshot = activeSession.messages
+      .slice(0, userIndex)
+      .map((m) => ({ sender: m.sender, message: m.message }));
+
+    await streamReplyIntoSession({
+      sessionId: activeSession.id,
+      prompt: targetUserMsg.message,
+      historySnapshot,
+      baseMessages,
+      documentContext: activeSession.documentContext,
+      persona: activeSession.persona || "general",
+    });
   }
+
+  async function handleEditUserMessage(userIndex, newText) {
+    if (loading || isStreaming || !activeSession) return;
+    const original = activeSession.messages[userIndex];
+    if (!original || original.sender !== "user") return;
+
+    const editedUserMsg = { ...original, message: newText };
+    const baseMessages = [
+      ...activeSession.messages.slice(0, userIndex),
+      editedUserMsg,
+    ];
+    const historySnapshot = activeSession.messages
+      .slice(0, userIndex)
+      .map((m) => ({ sender: m.sender, message: m.message }));
+
+    await streamReplyIntoSession({
+      sessionId: activeSession.id,
+      prompt: newText,
+      historySnapshot,
+      baseMessages,
+      documentContext: activeSession.documentContext,
+      persona: activeSession.persona || "general",
+    });
+  }
+
+  useEffect(() => {
+    sessionsRef.current = sessions;
+    saveSessions(sessions);
+  }, [sessions]);
+
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+    saveActiveSessionId(activeSessionId);
+  }, [activeSessionId]);
+
+  // Hydrate from SQLite backend if localStorage had no prior conversations
+  useEffect(() => {
+    if (hasIncomingNavState) return;
+    let cancelled = false;
+    fetchServerSessions().then((serverSessions) => {
+      if (cancelled || !serverSessions || serverSessions.length === 0) return;
+      const localNonEmpty = sessionsRef.current.some(
+        (s) => s.messages.length > 0
+      );
+      if (!localNonEmpty) {
+        const sorted = sortSessions(serverSessions);
+        setSessions(sorted);
+        setActiveSessionId(sorted[0].id);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasIncomingNavState]);
+
+  useEffect(() => {
+    if (!firstLoadRef.current && hasIncomingNavState) {
+      firstLoadRef.current = true;
+      const initialAttachment = initialImage || initialPdf;
+      const starterPrompt =
+        initialPrompt.trim() ||
+        (initialImage
+          ? "Analyze this image in detail."
+          : "Summarize this PDF document and list the key points.");
+
+      window.history.replaceState({}, "");
+      sendMessage(starterPrompt, initialAttachment);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, loading, isStreaming]);
 
   return (
-    <div className="min-h-screen bg-zinc-50 dark:bg-[#09090B] text-zinc-900 dark:text-white flex flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-50 border-b border-zinc-200 dark:border-zinc-800 bg-white/85 dark:bg-[#09090B]/90 backdrop-blur-xl">
-        <div className="max-w-4xl mx-auto h-16 flex items-center justify-between px-4 sm:px-6">
-          <Link to="/" className="hover:opacity-90 transition">
-            <h1 className="text-2xl font-bold text-cyan-500 dark:text-cyan-400">
-              AskAI
-            </h1>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              AI Assistant • Prompt Engineer
-            </p>
-          </Link>
+    <div className="h-screen bg-zinc-50 dark:bg-[#09090B] text-zinc-900 dark:text-white flex overflow-hidden">
+      <ChatSidebar
+        sessions={sessions}
+        activeSessionId={activeSession?.id}
+        isOpen={sidebarOpen}
+        onCloseMobile={() => setSidebarOpen(false)}
+        onNewChat={handleNewChat}
+        onSelectSession={handleSelectSession}
+        onDeleteSession={handleDeleteSession}
+        onRenameSession={handleRenameSession}
+        onTogglePinSession={handleTogglePinSession}
+        disabled={loading || isStreaming}
+      />
 
-          <div className="flex items-center gap-2.5">
-            {documentContext && (
-              <div className="hidden sm:inline-flex items-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 text-xs text-emerald-700 dark:text-emerald-300">
-                <span>
-                  📄 {documentContext.filename} ({documentContext.pages}p)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    documentContextRef.current = null;
-                    setDocumentContext(null);
-                  }}
-                  className="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-                  title="Clear active PDF context"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
-
-            {messages.length > 0 && (
+      <div className="flex-1 flex flex-col min-w-0 h-screen">
+        {/* Header */}
+        <header className="sticky top-0 z-30 border-b border-zinc-200 dark:border-zinc-800 bg-white/85 dark:bg-[#09090B]/90 backdrop-blur-xl shrink-0">
+          <div className="max-w-4xl mx-auto h-16 flex items-center justify-between px-4 sm:px-6 gap-2">
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
-                onClick={handleClearChat}
-                disabled={loading}
-                className="text-xs px-3 py-2 rounded-xl bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 disabled:opacity-50 transition"
+                onClick={() => setSidebarOpen((prev) => !prev)}
+                aria-label={sidebarOpen ? "Collapse sidebar" : "Open sidebar"}
+                title={sidebarOpen ? "Collapse sidebar" : "Open sidebar"}
+                className="p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition"
               >
-                Clear Chat
+                ☰
               </button>
+
+              <Link to="/" className="hover:opacity-90 transition truncate">
+                <h1 className="text-xl sm:text-2xl font-bold text-cyan-500 dark:text-cyan-400 leading-tight">
+                  AskAI
+                </h1>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 hidden sm:block">
+                  AI Assistant • Smart Prompt Engineer
+                </p>
+              </Link>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {documentContext && (
+                <div className="hidden md:inline-flex items-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+                  <span className="truncate max-w-[140px]">
+                    📄 {documentContext.filename} ({documentContext.pages}p)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={loading || isStreaming}
+                    onClick={() =>
+                      updateSessionById(
+                        activeSession.id,
+                        (s) => ({
+                          ...s,
+                          documentContext: null,
+                          updatedAt: nowMs(),
+                        }),
+                        { persistRemote: true }
+                      )
+                    }
+                    className="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white disabled:opacity-40"
+                    title="Clear active PDF context"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              <select
+                value={activePersona}
+                disabled={loading || isStreaming}
+                aria-label="Assistant persona"
+                title="Assistant persona"
+                onChange={(e) =>
+                  updateSessionById(
+                    activeSession.id,
+                    (s) => ({
+                      ...s,
+                      persona: e.target.value,
+                    }),
+                    { persistRemote: activeSession.messages.length > 0 }
+                  )
+                }
+                className="text-xs px-2.5 py-1.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 outline-none focus:border-cyan-400 disabled:opacity-50"
+              >
+                {PERSONA_OPTIONS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+
+              {messages.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => exportSessionToMarkdown(activeSession)}
+                    disabled={loading || isStreaming}
+                    title="Export conversation as Markdown"
+                    className="hidden sm:inline-flex text-xs px-3 py-1.5 rounded-xl bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 disabled:opacity-50 transition"
+                  >
+                    ⬇ Export
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleClearCurrentChat}
+                    disabled={loading || isStreaming}
+                    className="text-xs px-3 py-1.5 rounded-xl bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 disabled:opacity-50 transition"
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
+
+              <ThemeToggle />
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
+            {messages.length === 0 && (
+              <div className="flex flex-col items-center justify-center text-center mt-10 sm:mt-16 mb-12">
+                <div className="w-20 h-20 rounded-full bg-cyan-500/20 flex items-center justify-center text-4xl border border-cyan-500/30">
+                  🤖
+                </div>
+
+                <h2 className="mt-6 text-3xl sm:text-5xl font-bold">
+                  Welcome to AskAI
+                </h2>
+
+                <p className="mt-4 text-zinc-600 dark:text-zinc-400 text-base sm:text-lg max-w-xl leading-7">
+                  Write, speak with 🎙 Mic, or enhance your prompt — and watch
+                  answers stream in real time.
+                </p>
+
+                <div className="mt-8 flex flex-wrap justify-center gap-2.5 max-w-2xl">
+                  {EMPTY_CHAT_SUGGESTIONS.map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      onClick={() => sendMessage(suggestion)}
+                      className="text-xs sm:text-sm px-4 py-2 rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-cyan-400 text-zinc-700 dark:text-zinc-300 transition"
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
 
-            <ThemeToggle />
+            {messages.map((msg, index) => {
+              if (msg.isStreaming && !msg.message) return null;
+              return (
+                <ChatBubble
+                  key={msg.id || index}
+                  sender={msg.sender}
+                  message={msg.message}
+                  attachmentName={msg.attachmentName}
+                  attachmentType={msg.attachmentType}
+                  isStreaming={Boolean(msg.isStreaming)}
+                  durationMs={msg.durationMs}
+                  disabled={loading || isStreaming}
+                  onRegenerate={
+                    msg.sender === "ai" && !msg.isStreaming
+                      ? () => handleRegenerate(index)
+                      : undefined
+                  }
+                  onEdit={
+                    msg.sender === "user"
+                      ? (newText) => handleEditUserMessage(index, newText)
+                      : undefined
+                  }
+                />
+              );
+            })}
+
+            {loading && !hasFirstToken && <TypingLoader />}
+
+            <div ref={bottomRef}></div>
           </div>
-        </div>
-      </header>
+        </main>
 
-      <main className="flex-1 overflow-y-auto">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
-          {messages.length === 0 && (
-            <div className="flex flex-col items-center justify-center text-center mt-16 mb-16">
-              <div className="w-20 h-20 rounded-full bg-cyan-500/20 flex items-center justify-center text-4xl border border-cyan-500/30">
-                🤖
-              </div>
-
-              <h2 className="mt-6 text-4xl sm:text-5xl font-bold">
-                Welcome to AskAI
-              </h2>
-
-              <p className="mt-4 text-zinc-600 dark:text-zinc-400 text-base sm:text-lg max-w-xl leading-7">
-                Write your prompt, enhance it with AI, upload PDFs or Images,
-                and get accurate answers.
-              </p>
-
-              <div className="mt-8 flex flex-wrap justify-center gap-2.5 max-w-2xl">
-                {EMPTY_CHAT_SUGGESTIONS.map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    onClick={() => sendMessage(suggestion)}
-                    className="text-xs sm:text-sm px-4 py-2 rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-cyan-400 text-zinc-700 dark:text-zinc-300 transition"
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {messages.map((msg, index) => (
-            <ChatBubble
-              key={index}
-              sender={msg.sender}
-              message={msg.message}
-              attachmentName={msg.attachmentName}
-              attachmentType={msg.attachmentType}
+        {/* Footer */}
+        <footer className="border-t border-zinc-200 dark:border-zinc-800 bg-white/85 dark:bg-[#09090B]/90 backdrop-blur-xl shrink-0">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4">
+            <ChatInput
+              onSend={sendMessage}
+              onStop={handleStopGenerating}
+              disabled={loading || isStreaming}
+              isStreaming={isStreaming}
             />
-          ))}
-
-          {loading && <TypingLoader />}
-
-          <div ref={bottomRef}></div>
-        </div>
-      </main>
-
-      {/* Footer */}
-      <footer className="sticky bottom-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/85 dark:bg-[#09090B]/90 backdrop-blur-xl">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-5">
-          <ChatInput onSend={sendMessage} disabled={loading} />
-        </div>
-      </footer>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }

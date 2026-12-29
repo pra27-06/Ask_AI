@@ -5,227 +5,298 @@ const express = require("express");
 const cors = require("cors");
 const multer = require("multer");
 
-const { askGemini, buildChatPrompt } = require("./ai/gemini");
+const {
+  askGemini,
+  streamGemini,
+  buildChatPrompt,
+  buildEnhancePrompt,
+  normalizeEnhanceMode,
+  normalizePersona,
+} = require("./ai/gemini");
 const uploadRoute = require("./routes/upload");
+const sessionsRoute = require("./routes/sessions");
 const { isBlocked, funnyReply } = require("./utils/safety");
 const { createRateLimiter } = require("./middleware/rateLimit");
 
-const app = express();
-app.set("trust proxy", 1);
-
-// =========================================
-// Security & CORS Middleware
-// =========================================
-
-const allowedOrigins = (process.env.CORS_ORIGIN || "")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-
-app.use(
-  cors({
-    origin(origin, callback) {
-      // Allow requests with no Origin header (curl/server-to-server) or when CORS_ORIGIN is unset
-      if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes("*")) {
-        return callback(null, true);
-      }
-      if (allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error("Origin not allowed by CORS"));
-    },
-  })
-);
-
-app.use((req, res, next) => {
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "DENY");
-  next();
-});
-
-app.use(express.json({ limit: "2mb" }));
-
-const aiRateLimit = createRateLimiter({
-  windowMs: 60 * 1000,
-  max: Number(process.env.RATE_LIMIT_MAX || 30),
-  message: "Too many AI requests. Please wait a minute before trying again.",
-});
-
-const uploadRateLimit = createRateLimiter({
-  windowMs: 60 * 1000,
-  max: Number(process.env.UPLOAD_RATE_LIMIT_MAX || 15),
-  message: "Too many file uploads. Please wait a minute before trying again.",
-});
-
-app.use("/api/upload", uploadRateLimit, uploadRoute);
-
-// =========================================
-// Health Checks
-// =========================================
-
-app.get("/", (req, res) => {
-  res.send("🚀 AskAI Backend Running");
-});
-
-app.get("/api/health", (req, res) => {
-  res.json({
-    success: true,
-    status: "ok",
-    timestamp: new Date().toISOString(),
-  });
-});
-
-// =========================================
-// Chat API
-// =========================================
-
 const MAX_PROMPT_LENGTH = 15000;
 
-app.post("/api/chat", aiRateLimit, async (req, res) => {
-  try {
-    const { prompt, history = [], documentContext = null } = req.body || {};
+function validateChatPayload(body) {
+  const {
+    prompt,
+    history = [],
+    documentContext = null,
+    persona = "general",
+  } = body || {};
 
-    if (typeof prompt !== "string" || !prompt.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Prompt required",
-      });
-    }
+  if (typeof prompt !== "string" || !prompt.trim()) {
+    return { error: "Prompt required" };
+  }
 
-    const cleanPrompt = prompt.trim();
+  const cleanPrompt = prompt.trim();
 
-    if (cleanPrompt.length > MAX_PROMPT_LENGTH) {
-      return res.status(400).json({
-        success: false,
-        message: `Prompt exceeds maximum length of ${MAX_PROMPT_LENGTH} characters.`,
-      });
-    }
+  if (cleanPrompt.length > MAX_PROMPT_LENGTH) {
+    return {
+      error: `Prompt exceeds maximum length of ${MAX_PROMPT_LENGTH} characters.`,
+    };
+  }
 
-    if (isBlocked(cleanPrompt)) {
-      return res.json({
-        success: true,
-        reply: funnyReply(),
-      });
-    }
+  return {
+    cleanPrompt,
+    history,
+    documentContext,
+    persona: normalizePersona(persona),
+  };
+}
 
-    const finalPrompt = buildChatPrompt({
-      prompt: cleanPrompt,
-      history,
-      documentContext,
-    });
+function createApp() {
+  const app = express();
+  app.set("trust proxy", 1);
 
-    const reply = await askGemini(finalPrompt);
+  const allowedOrigins = (process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
 
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (
+          !origin ||
+          allowedOrigins.length === 0 ||
+          allowedOrigins.includes("*")
+        ) {
+          return callback(null, true);
+        }
+        if (allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error("Origin not allowed by CORS"));
+      },
+    })
+  );
+
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    next();
+  });
+
+  app.use(express.json({ limit: "2mb" }));
+
+  const aiRateLimit = createRateLimiter({
+    windowMs: 60 * 1000,
+    max: Number(process.env.RATE_LIMIT_MAX || 30),
+    message: "Too many AI requests. Please wait a minute before trying again.",
+  });
+
+  const uploadRateLimit = createRateLimiter({
+    windowMs: 60 * 1000,
+    max: Number(process.env.UPLOAD_RATE_LIMIT_MAX || 15),
+    message: "Too many file uploads. Please wait a minute before trying again.",
+  });
+
+  app.use("/api/upload", uploadRateLimit, uploadRoute);
+  app.use("/api/sessions", sessionsRoute);
+
+  app.get("/", (req, res) => {
+    res.send("🚀 AskAI Backend Running");
+  });
+
+  app.get("/api/health", (req, res) => {
     res.json({
       success: true,
-      reply,
+      status: "ok",
+      timestamp: new Date().toISOString(),
     });
-  } catch (err) {
-    console.error("Chat Error:", err);
+  });
 
-    res.status(500).json({
-      success: false,
-      message: err.message || "AI Error",
-    });
-  }
-});
+  app.post("/api/chat", aiRateLimit, async (req, res) => {
+    try {
+      const validated = validateChatPayload(req.body);
+      if (validated.error) {
+        return res.status(400).json({
+          success: false,
+          message: validated.error,
+        });
+      }
 
-// =========================================
-// Prompt Enhancer
-// =========================================
+      const { cleanPrompt, history, documentContext, persona } = validated;
 
-app.post("/api/enhance", aiRateLimit, async (req, res) => {
-  try {
-    const { prompt } = req.body || {};
+      if (isBlocked(cleanPrompt)) {
+        return res.json({
+          success: true,
+          reply: funnyReply(),
+        });
+      }
 
-    if (typeof prompt !== "string" || !prompt.trim()) {
+      const finalPrompt = buildChatPrompt({
+        prompt: cleanPrompt,
+        history,
+        documentContext,
+        persona,
+      });
+
+      const reply = await askGemini(finalPrompt);
+
+      res.json({
+        success: true,
+        reply,
+      });
+    } catch (err) {
+      console.error("Chat Error:", err);
+
+      res.status(500).json({
+        success: false,
+        message: err.message || "AI Error",
+      });
+    }
+  });
+
+  app.post("/api/chat/stream", aiRateLimit, async (req, res) => {
+    const validated = validateChatPayload(req.body);
+    if (validated.error) {
       return res.status(400).json({
         success: false,
-        message: "Prompt required",
+        message: validated.error,
       });
     }
 
-    const cleanPrompt = prompt.trim();
+    const { cleanPrompt, history, documentContext, persona } = validated;
 
-    if (cleanPrompt.length > MAX_PROMPT_LENGTH) {
-      return res.status(400).json({
-        success: false,
-        message: `Prompt exceeds maximum length of ${MAX_PROMPT_LENGTH} characters.`,
-      });
-    }
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    const writeEvent = (payload) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
 
     if (isBlocked(cleanPrompt)) {
-      return res.json({
-        success: true,
-        enhanced: funnyReply(),
-      });
+      writeEvent({ token: funnyReply() });
+      writeEvent({ done: true });
+      return res.end();
     }
 
-    const enhancePrompt = `You are one of the world's best AI Prompt Engineers.
+    const abortController = new AbortController();
 
-Rewrite the user's prompt into a powerful AI-ready prompt.
-
-Rules:
-• Keep original meaning.
-• Improve clarity.
-• Add missing context.
-• Add role if helpful.
-• Add output format.
-• Add constraints.
-• Keep it SHORT.
-• Maximum 8 bullet points.
-• No paragraphs.
-• Return ONLY the improved prompt.
-
-User Prompt:
-${cleanPrompt}
-`;
-
-    const enhanced = await askGemini(enhancePrompt);
-
-    res.json({
-      success: true,
-      enhanced,
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
     });
-  } catch (err) {
-    console.error("Enhance Error:", err);
 
-    res.status(500).json({
-      success: false,
-      message: err.message || "Enhancement Error",
-    });
-  }
-});
+    try {
+      const finalPrompt = buildChatPrompt({
+        prompt: cleanPrompt,
+        history,
+        documentContext,
+        persona,
+      });
 
-// =========================================
-// Error Handling Middleware (Multer / JSON / CORS)
-// =========================================
+      await streamGemini(finalPrompt, {
+        signal: abortController.signal,
+        onChunk: (token) => {
+          writeEvent({ token });
+        },
+      });
 
-app.use((err, req, res, next) => {
-  if (err instanceof multer.MulterError) {
-    const message =
-      err.code === "LIMIT_FILE_SIZE"
-        ? "File is too large. Maximum allowed size is 20 MB."
-        : err.message;
-    return res.status(400).json({ success: false, message });
-  }
+      if (!abortController.signal.aborted) {
+        writeEvent({ done: true });
+      }
+    } catch (err) {
+      if (!abortController.signal.aborted) {
+        console.error("Stream Error:", err);
+        writeEvent({ error: err.message || "Streaming AI Error" });
+      }
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
 
-  if (err) {
-    return res.status(err.message === "Origin not allowed by CORS" ? 403 : 400).json({
-      success: false,
-      message: err.message || "Bad Request",
-    });
-  }
+  app.post("/api/enhance", aiRateLimit, async (req, res) => {
+    try {
+      const { prompt, mode = "balanced" } = req.body || {};
 
-  next();
-});
+      if (typeof prompt !== "string" || !prompt.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Prompt required",
+        });
+      }
 
-// =========================================
-// Start Server
-// =========================================
+      const cleanPrompt = prompt.trim();
 
-const PORT = process.env.PORT || 5000;
+      if (cleanPrompt.length > MAX_PROMPT_LENGTH) {
+        return res.status(400).json({
+          success: false,
+          message: `Prompt exceeds maximum length of ${MAX_PROMPT_LENGTH} characters.`,
+        });
+      }
 
-app.listen(PORT, () => {
-  console.log(`🚀 Server Running on ${PORT}`);
-});
+      const normalizedMode = normalizeEnhanceMode(mode);
+
+      if (isBlocked(cleanPrompt)) {
+        return res.json({
+          success: true,
+          enhanced: funnyReply(),
+          mode: normalizedMode,
+        });
+      }
+
+      const enhancePrompt = buildEnhancePrompt(cleanPrompt, normalizedMode);
+      const enhanced = await askGemini(enhancePrompt);
+
+      res.json({
+        success: true,
+        enhanced: enhanced.trim(),
+        mode: normalizedMode,
+      });
+    } catch (err) {
+      console.error("Enhance Error:", err);
+
+      res.status(500).json({
+        success: false,
+        message: err.message || "Enhancement Error",
+      });
+    }
+  });
+
+  app.use((err, req, res, next) => {
+    if (err instanceof multer.MulterError) {
+      const message =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "File is too large. Maximum allowed size is 20 MB."
+          : err.message;
+      return res.status(400).json({ success: false, message });
+    }
+
+    if (err) {
+      return res
+        .status(err.message === "Origin not allowed by CORS" ? 403 : 400)
+        .json({
+          success: false,
+          message: err.message || "Bad Request",
+        });
+    }
+
+    next();
+  });
+
+  return app;
+}
+
+if (require.main === module) {
+  const PORT = process.env.PORT || 5000;
+  const app = createApp();
+  app.listen(PORT, () => {
+    console.log(`🚀 Server Running on ${PORT}`);
+  });
+}
+
+module.exports = { createApp };

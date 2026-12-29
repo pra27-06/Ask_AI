@@ -7,6 +7,7 @@ const { PDFParse } = require("pdf-parse");
 const {
   analyzeImage,
   analyzePdfText,
+  analyzePdfInline,
   MAX_PDF_CONTEXT_CHARS,
 } = require("../ai/gemini");
 const { isBlocked, funnyReply } = require("../utils/safety");
@@ -105,7 +106,6 @@ async function extractPdfContent(filePath) {
   try {
     const result = await parser.getText();
     const rawText = (result?.text || "").trim();
-    // Strip page separator lines like "-- 1 of 3 --" when checking if any real text exists
     const meaningfulText = rawText
       .replace(/--\s*\d+\s+of\s+\d+\s*--/g, "")
       .trim();
@@ -172,18 +172,35 @@ router.post("/", upload.single("file"), async (req, res) => {
     if (req.file.mimetype === "application/pdf") {
       const prompt =
         rawPrompt || "Summarize this PDF document and list the key points.";
-      const pdfData = await extractPdfContent(req.file.path);
+      let pdfData = { text: "", hasText: false, pages: null };
+
+      try {
+        pdfData = await extractPdfContent(req.file.path);
+      } catch (parseErr) {
+        console.warn("pdf-parse failed, falling back to inline PDF:", parseErr.message);
+      }
 
       if (!pdfData.hasText) {
+        // Fallback: send scanned/image PDF directly to Gemini multimodal reader
+        const reply = await analyzePdfInline(
+          req.file.path,
+          prompt,
+          {
+            filename: req.file.originalname,
+            pages: pdfData.pages ?? "Unknown",
+          },
+          history
+        );
+
         return res.json({
           success: true,
-          reply:
-            "⚠️ No selectable text could be extracted from this PDF. It may be a scanned/image-based PDF or password-protected.",
+          reply,
           fileInfo: {
             name: req.file.originalname,
             type: "pdf",
-            pages: pdfData.pages,
+            pages: pdfData.pages ?? "Scanned",
             size: req.file.size,
+            analysisMode: "vision",
           },
           extractedText: "",
         });
@@ -207,6 +224,7 @@ router.post("/", upload.single("file"), async (req, res) => {
           type: "pdf",
           pages: pdfData.pages,
           size: req.file.size,
+          analysisMode: "text",
         },
         extractedText: pdfData.text.slice(0, MAX_PDF_CONTEXT_CHARS),
       });

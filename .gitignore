@@ -10,9 +10,12 @@ node_modules/
 dist/
 dist-ssr/
 
-# Uploaded temporary files
+# Uploaded temporary files & local database
 server/uploads/*
 !server/uploads/.gitkeep
+server/data/
+*.sqlite
+*.db
 
 # Logs & OS files
 *.log
