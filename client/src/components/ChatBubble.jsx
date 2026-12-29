@@ -1,6 +1,7 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import BrandLogo from "./BrandLogo";
 import CodeBlock from "./CodeBlock";
 
 function countWords(text) {
@@ -47,15 +48,21 @@ function ChatBubble({
 
   return (
     <div
-      className={`group flex mb-6 animate-message-in ${
+      className={`group flex items-start gap-3 mb-6 animate-message-in ${
         isUser ? "justify-end" : "justify-start"
       }`}
     >
+      {!isUser && (
+        <div className="hidden sm:block mt-1 shrink-0">
+          <BrandLogo size={28} showText={false} />
+        </div>
+      )}
+
       <div
-        className={`max-w-[90%] sm:max-w-[82%] rounded-3xl px-5 sm:px-6 py-4 sm:py-5 shadow-xl ${
+        className={`max-w-[92%] sm:max-w-[82%] rounded-3xl px-5 sm:px-6 py-4 sm:py-5 shadow-xl ${
           isUser
-            ? "bg-cyan-500 text-black"
-            : "bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white"
+            ? "bg-gradient-to-br from-cyan-400 to-sky-500 text-black shadow-cyan-500/15"
+            : "bg-white/85 dark:bg-zinc-900/75 backdrop-blur-xl border border-zinc-200/90 dark:border-white/10 ring-1 ring-black/5 dark:ring-white/5 text-zinc-900 dark:text-white"
         }`}
       >
         {attachmentName && (
@@ -210,7 +217,7 @@ function ChatBubble({
         )}
 
         {isUser && !editing && onEdit && !disabled && !attachmentName && (
-          <div className="flex justify-end mt-2 opacity-80 md:opacity-0 md:group-hover:opacity-100 transition">
+          <div className="hidden group-hover:flex group-focus-within:flex justify-end mt-2">
             <button
               type="button"
               onClick={() => {
@@ -225,7 +232,7 @@ function ChatBubble({
         )}
 
         {!isUser && !isStreaming && message && (
-          <div className="flex flex-wrap items-center justify-between gap-3 mt-4 pt-2 border-t border-zinc-200/70 dark:border-zinc-800">
+          <div className="flex flex-wrap items-center justify-between gap-3 mt-4 pt-2.5 border-t border-zinc-200/70 dark:border-zinc-800/80">
             <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
               {durationMs ? `${(durationMs / 1000).toFixed(1)}s • ` : ""}
               {wordCount} {wordCount === 1 ? "word" : "words"}

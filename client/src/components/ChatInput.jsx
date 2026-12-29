@@ -107,10 +107,10 @@ function ChatInput({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`rounded-[26px] border backdrop-blur-xl shadow-2xl p-3.5 sm:p-4 transition-colors ${
+      className={`rounded-[28px] border backdrop-blur-2xl shadow-2xl p-3.5 sm:p-4 transition-all ring-1 ring-black/5 dark:ring-white/10 ${
         isDragging
           ? "border-cyan-400 bg-cyan-500/10"
-          : "border-zinc-200 dark:border-zinc-700 bg-white/90 dark:bg-zinc-900/85"
+          : "border-zinc-200/90 dark:border-white/10 bg-white/90 dark:bg-zinc-900/80 focus-within:border-cyan-400/60"
       }`}
     >
       <textarea

@@ -7,6 +7,7 @@ import api, {
   streamChat,
 } from "../services/api";
 
+import BrandLogo from "../components/BrandLogo";
 import ChatBubble from "../components/ChatBubble";
 import ChatInput from "../components/ChatInput";
 import ChatSidebar from "../components/ChatSidebar";
@@ -87,7 +88,7 @@ function Chat() {
   const sessionsRef = useRef(sessions);
   const activeSessionIdRef = useRef(activeSessionId);
   const abortControllerRef = useRef(null);
-  const bottomRef = useRef(null);
+  const mainScrollRef = useRef(null);
   const firstLoadRef = useRef(false);
 
   const activeSession =
@@ -540,11 +541,19 @@ function Chat() {
   }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = mainScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
   }, [messages.length, loading, isStreaming]);
 
   return (
-    <div className="h-screen bg-zinc-50 dark:bg-[#09090B] text-zinc-900 dark:text-white flex overflow-hidden">
+    <div className="fixed inset-0 h-dvh w-screen bg-[#f4f7fb] dark:bg-[#05070e] text-zinc-900 dark:text-white flex overflow-hidden">
+      {/* Subtle Ambient Background */}
+      <div className="pointer-events-none absolute inset-0 bg-grid-pattern opacity-60" />
+      <div className="pointer-events-none absolute -top-40 right-1/4 w-[480px] h-[360px] rounded-full bg-cyan-500/12 blur-[150px]" />
+      <div className="pointer-events-none absolute bottom-[-160px] left-1/3 w-[440px] h-[340px] rounded-full bg-purple-600/12 blur-[150px]" />
+
       <ChatSidebar
         sessions={sessions}
         activeSessionId={activeSession?.id}
@@ -558,9 +567,9 @@ function Chat() {
         disabled={loading || isStreaming}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 h-screen">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Header */}
-        <header className="sticky top-0 z-30 border-b border-zinc-200 dark:border-zinc-800 bg-white/85 dark:bg-[#09090B]/90 backdrop-blur-xl shrink-0">
+        <header className="sticky top-0 z-30 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/75 dark:bg-zinc-950/75 backdrop-blur-2xl shrink-0">
           <div className="max-w-4xl mx-auto h-16 flex items-center justify-between px-4 sm:px-6 gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -568,18 +577,13 @@ function Chat() {
                 onClick={() => setSidebarOpen((prev) => !prev)}
                 aria-label={sidebarOpen ? "Collapse sidebar" : "Open sidebar"}
                 title={sidebarOpen ? "Collapse sidebar" : "Open sidebar"}
-                className="p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition"
+                className="p-2 rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 hover:border-cyan-400/60 text-zinc-700 dark:text-zinc-200 transition"
               >
                 ☰
               </button>
 
               <Link to="/" className="hover:opacity-90 transition truncate">
-                <h1 className="text-xl sm:text-2xl font-bold text-cyan-500 dark:text-cyan-400 leading-tight">
-                  AskAI
-                </h1>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 hidden sm:block">
-                  AI Assistant • Smart Prompt Engineer
-                </p>
+                <BrandLogo size={26} />
               </Link>
             </div>
 
@@ -663,30 +667,35 @@ function Chat() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto">
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
             {messages.length === 0 && (
-              <div className="flex flex-col items-center justify-center text-center mt-10 sm:mt-16 mb-12">
-                <div className="w-20 h-20 rounded-full bg-cyan-500/20 flex items-center justify-center text-4xl border border-cyan-500/30">
-                  🤖
+              <div className="flex flex-col items-center justify-center text-center mt-8 sm:mt-14 mb-10">
+                <div className="p-1.5 rounded-3xl bg-gradient-to-br from-cyan-500/20 to-purple-500/20 border border-white/10 shadow-2xl">
+                  <BrandLogo size={64} showText={false} />
                 </div>
 
-                <h2 className="mt-6 text-3xl sm:text-5xl font-bold">
-                  Welcome to AskAI
+                <h2 className="mt-6 text-3xl sm:text-5xl font-black tracking-tight">
+                  How can{" "}
+                  <span className="bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">
+                    AskAI
+                  </span>{" "}
+                  help?
                 </h2>
 
-                <p className="mt-4 text-zinc-600 dark:text-zinc-400 text-base sm:text-lg max-w-xl leading-7">
-                  Write, speak with 🎙 Mic, or enhance your prompt — and watch
-                  answers stream in real time.
+                <p className="mt-3 text-zinc-600 dark:text-zinc-400 text-base sm:text-lg max-w-xl leading-7">
+                  Click <span className="font-semibold text-zinc-800 dark:text-zinc-200">+</span> for files or templates,{" "}
+                  <span className="font-semibold text-purple-500">✨</span> to sharpen rough prompts, or{" "}
+                  <span className="font-semibold text-cyan-500">🎙</span> to speak.
                 </p>
 
-                <div className="mt-8 flex flex-wrap justify-center gap-2.5 max-w-2xl">
+                <div className="mt-8 grid sm:grid-cols-3 gap-3 w-full max-w-3xl text-left">
                   {EMPTY_CHAT_SUGGESTIONS.map((suggestion) => (
                     <button
                       key={suggestion}
                       type="button"
                       onClick={() => sendMessage(suggestion)}
-                      className="text-xs sm:text-sm px-4 py-2 rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-cyan-400 text-zinc-700 dark:text-zinc-300 transition"
+                      className="rounded-2xl border border-zinc-200/90 dark:border-white/10 bg-white/75 dark:bg-zinc-900/65 hover:border-cyan-400/60 backdrop-blur-xl p-4 text-xs sm:text-sm text-zinc-700 dark:text-zinc-200 transition shadow-sm hover:-translate-y-0.5"
                     >
                       {suggestion}
                     </button>
@@ -722,13 +731,11 @@ function Chat() {
             })}
 
             {loading && !hasFirstToken && <TypingLoader />}
-
-            <div ref={bottomRef}></div>
           </div>
         </main>
 
         {/* Footer */}
-        <footer className="border-t border-zinc-200 dark:border-zinc-800 bg-white/85 dark:bg-[#09090B]/90 backdrop-blur-xl shrink-0">
+        <footer className="border-t border-zinc-200/70 dark:border-zinc-800/70 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-2xl shrink-0">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4">
             <ChatInput
               onSend={sendMessage}

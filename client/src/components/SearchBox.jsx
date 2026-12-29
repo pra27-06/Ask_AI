@@ -116,20 +116,20 @@ function SearchBox() {
   const displayError = fileError || enhanceError || speechError;
 
   return (
-    <div className="w-full flex justify-center px-4 sm:px-6 py-4">
+    <div className="w-full flex justify-center px-2 sm:px-6">
       <div className="w-full max-w-4xl">
         <div
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`rounded-[28px] border backdrop-blur-xl shadow-2xl p-5 sm:p-6 transition-colors ${
+          className={`rounded-[30px] border backdrop-blur-2xl shadow-2xl p-5 sm:p-6 transition-all ring-1 ring-black/5 dark:ring-white/10 ${
             isDragging
-              ? "border-cyan-400 bg-cyan-500/10"
-              : "border-zinc-200 dark:border-zinc-700/80 bg-white/85 dark:bg-[#111827]/85"
+              ? "border-cyan-400 bg-cyan-500/10 shadow-cyan-500/20"
+              : "border-zinc-200/90 dark:border-white/10 bg-white/85 dark:bg-zinc-900/75 focus-within:border-cyan-400/60 focus-within:shadow-cyan-500/10"
           }`}
         >
           <textarea
-            rows={5}
+            rows={4}
             value={prompt}
             onChange={(e) => updatePrompt(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -165,7 +165,7 @@ function SearchBox() {
             <p className="mt-2.5 text-sm text-red-500">{displayError}</p>
           )}
 
-          <div className="mt-4 flex items-center justify-between gap-3">
+          <div className="mt-4 pt-3 border-t border-zinc-200/70 dark:border-zinc-800/80 flex items-center justify-between gap-3">
             <ComposerMenu
               onImageSelect={applyAttachment}
               onPdfSelect={applyAttachment}
@@ -207,7 +207,7 @@ function SearchBox() {
                 }
                 aria-label="Send to AskAI"
                 title="Ask AI (Ctrl+Enter)"
-                className="w-9 h-9 rounded-full flex items-center justify-center bg-cyan-500 hover:bg-cyan-400 text-black disabled:opacity-40 transition shadow-lg shadow-cyan-500/20"
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-gradient-to-br from-cyan-400 to-sky-500 hover:opacity-95 text-black disabled:opacity-40 transition shadow-lg shadow-cyan-500/25"
               >
                 {loading ? (
                   <span
@@ -236,7 +236,7 @@ function SearchBox() {
         </div>
 
         {/* Starter Prompts */}
-        <div className="mt-5 flex flex-wrap justify-center gap-2">
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
           {STARTER_PROMPTS.map((sample) => (
             <button
               key={sample}
@@ -245,7 +245,7 @@ function SearchBox() {
                 resetUndo();
                 updatePrompt(sample);
               }}
-              className="text-xs px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700/80 bg-white/70 dark:bg-zinc-900/70 hover:border-cyan-400 text-zinc-600 dark:text-zinc-300 transition"
+              className="text-xs px-3.5 py-1.5 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/75 dark:bg-zinc-900/60 hover:border-cyan-400 text-zinc-600 dark:text-zinc-300 backdrop-blur-md transition"
             >
               {sample}
             </button>

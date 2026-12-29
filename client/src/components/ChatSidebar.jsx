@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import BrandLogo from "./BrandLogo";
+import { clearUserProfile, loadUserProfile } from "../utils/auth";
 
 function formatShortDate(timestamp) {
   if (!timestamp) return "";
@@ -25,6 +27,7 @@ function ChatSidebar({
   const [searchQuery, setSearchQuery] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [draftTitle, setDraftTitle] = useState("");
+  const [user, setUser] = useState(() => loadUserProfile());
 
   const query = searchQuery.trim().toLowerCase();
   const filteredSessions = query
@@ -48,6 +51,11 @@ function ChatSidebar({
     setEditingId(null);
   }
 
+  function handleSignOut() {
+    clearUserProfile();
+    setUser(null);
+  }
+
   return (
     <>
       {isOpen && (
@@ -59,19 +67,16 @@ function ChatSidebar({
       )}
 
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col border-r border-zinc-200 dark:border-zinc-800 bg-zinc-100/95 dark:bg-zinc-950/95 backdrop-blur-xl transition-all duration-200 overflow-hidden shrink-0 ${
+        className={`fixed md:static inset-y-0 left-0 z-50 h-full flex flex-col border-r border-zinc-200/80 dark:border-zinc-800/80 bg-white/80 dark:bg-zinc-950/85 backdrop-blur-2xl transition-all duration-200 overflow-hidden shrink-0 ${
           isOpen
             ? "w-72 translate-x-0"
             : "w-72 -translate-x-full md:w-0 md:translate-x-0 md:border-r-0"
         }`}
         aria-label="Chat history sidebar"
       >
-        <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
-          <Link
-            to="/"
-            className="text-lg font-black tracking-tight text-zinc-900 dark:text-white hover:opacity-85 transition"
-          >
-            Ask<span className="text-cyan-500 dark:text-cyan-400">AI</span>
+        <div className="p-4 border-b border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-2">
+          <Link to="/" className="hover:opacity-85 transition">
+            <BrandLogo size={26} />
           </Link>
 
           <button
@@ -92,7 +97,7 @@ function ChatSidebar({
               onNewChat();
               onCloseMobile();
             }}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-semibold text-sm disabled:opacity-50 transition shadow-sm shadow-cyan-500/20"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:opacity-95 text-black font-semibold text-sm disabled:opacity-50 transition shadow-md shadow-cyan-500/20"
           >
             <span aria-hidden="true">+</span>
             <span>New Chat</span>
@@ -102,9 +107,9 @@ function ChatSidebar({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="🔍 Search chats..."
+            placeholder="Search chats..."
             aria-label="Search chats"
-            className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none focus:border-cyan-400 transition"
+            className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/90 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none focus:border-cyan-400 transition"
           />
         </div>
 
@@ -129,8 +134,8 @@ function ChatSidebar({
                   key={session.id}
                   className={`group flex items-center justify-between gap-1.5 rounded-xl px-3 py-2.5 text-sm transition ${
                     isActive
-                      ? "bg-cyan-500/15 border border-cyan-500/40 text-zinc-900 dark:text-white font-medium"
-                      : "border border-transparent hover:bg-zinc-200/70 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-300"
+                      ? "bg-gradient-to-r from-cyan-500/15 to-purple-500/10 border border-cyan-500/35 text-zinc-900 dark:text-white font-medium shadow-xs"
+                      : "border border-transparent hover:bg-zinc-100 dark:hover:bg-zinc-900/80 text-zinc-700 dark:text-zinc-300"
                   }`}
                 >
                   {isEditing ? (
@@ -183,9 +188,7 @@ function ChatSidebar({
                           onTogglePinSession?.(session.id);
                         }}
                         title={session.pinned ? "Unpin chat" : "Pin chat"}
-                        aria-label={
-                          session.pinned ? "Unpin chat" : "Pin chat"
-                        }
+                        aria-label={session.pinned ? "Unpin chat" : "Pin chat"}
                         className="p-1 rounded-lg text-xs text-zinc-500 hover:text-cyan-500 hover:bg-cyan-500/10 transition"
                       >
                         📌
@@ -224,6 +227,52 @@ function ChatSidebar({
             })
           )}
         </nav>
+
+        {/* Bottom Workspace Profile */}
+        <div className="p-3 border-t border-zinc-200/80 dark:border-zinc-800/80">
+          {user ? (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 border border-zinc-200/80 dark:border-zinc-800">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-7 h-7 rounded-full bg-gradient-to-br from-cyan-400 to-purple-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                  {user.name[0]?.toUpperCase() || "A"}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold truncate text-zinc-900 dark:text-white">
+                    {user.name}
+                  </p>
+                  <p className="text-[10px] text-zinc-500 truncate">
+                    {user.email || "Local workspace"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="text-[11px] text-zinc-500 hover:text-red-500 px-1.5 py-1"
+                title="Sign out"
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <Link
+              to="/login"
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 hover:border-cyan-400/50 border border-zinc-200/80 dark:border-zinc-800 transition"
+            >
+              <div>
+                <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Guest Mode
+                </p>
+                <p className="text-[10px] text-zinc-500">
+                  Optional Sign In →
+                </p>
+              </div>
+              <span className="w-7 h-7 rounded-full bg-gradient-to-br from-cyan-500/20 to-purple-500/20 border border-cyan-500/30 text-cyan-500 text-xs flex items-center justify-center">
+                ✦
+              </span>
+            </Link>
+          )}
+        </div>
       </aside>
     </>
   );
