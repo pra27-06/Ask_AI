@@ -1,10 +1,9 @@
 import { useState } from "react";
-import AttachmentMenu from "./AttachmentMenu";
+import ComposerMenu from "./ComposerMenu";
 import FilePreview from "./FilePreview";
 import MicButton from "./MicButton";
 import PromptCompareCard from "./PromptCompareCard";
 import PromptEnhancerControls from "./PromptEnhancerControls";
-import PromptTemplatesMenu from "./PromptTemplatesMenu";
 import { usePromptEnhancer } from "../hooks/usePromptEnhancer";
 import { useSpeechToText } from "../hooks/useSpeechToText";
 import { validateAttachment } from "../utils/files";
@@ -108,20 +107,20 @@ function ChatInput({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`rounded-[26px] border backdrop-blur-xl shadow-2xl p-4 sm:p-5 transition-colors ${
+      className={`rounded-[26px] border backdrop-blur-xl shadow-2xl p-3.5 sm:p-4 transition-colors ${
         isDragging
           ? "border-cyan-400 bg-cyan-500/10"
           : "border-zinc-200 dark:border-zinc-700 bg-white/90 dark:bg-zinc-900/85"
       }`}
     >
       <textarea
-        rows={3}
+        rows={2}
         value={text}
         disabled={disabled}
         onChange={(e) => updateText(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="Ask anything, click 🎙 Mic to speak, enhance your prompt, or drag & drop an Image / PDF..."
-        className={`w-full bg-transparent outline-none resize-none text-zinc-900 dark:text-white text-base sm:text-lg placeholder:text-zinc-400 dark:placeholder:text-zinc-500 disabled:opacity-60 transition-opacity ${
+        placeholder="Message AskAI..."
+        className={`w-full bg-transparent outline-none resize-none text-zinc-900 dark:text-white text-base placeholder:text-zinc-400 dark:placeholder:text-zinc-500 disabled:opacity-60 px-1 transition-opacity ${
           enhancing ? "opacity-60" : "opacity-100"
         }`}
       />
@@ -137,37 +136,27 @@ function ChatInput({
       <FilePreview file={attachment} onRemove={() => setAttachment(null)} />
 
       {displayError && (
-        <p className="mt-2 text-xs text-red-500">{displayError}</p>
+        <p className="mt-2 text-xs text-red-500 px-1">{displayError}</p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 mt-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <AttachmentMenu
-            onImageSelect={applyAttachment}
-            onPdfSelect={applyAttachment}
-            disabled={disabled || enhancing}
-          />
-          <MicButton
-            listening={listening}
-            disabled={disabled || enhancing}
-            onClick={() => toggleListening(text)}
-            compact
-          />
-          <PromptTemplatesMenu
-            currentPrompt={text}
-            disabled={disabled || enhancing}
-            onSelectTemplate={(tplPrompt) => {
-              resetUndo();
-              updateText(tplPrompt);
-            }}
-          />
-        </div>
+      <div className="flex items-center justify-between gap-2 mt-3">
+        <ComposerMenu
+          onImageSelect={applyAttachment}
+          onPdfSelect={applyAttachment}
+          currentPrompt={text}
+          onSelectTemplate={(tplPrompt) => {
+            resetUndo();
+            updateText(tplPrompt);
+          }}
+          enhanceMode={mode}
+          onEnhanceModeChange={setMode}
+          autoDetectedCoding={autoDetectedCoding}
+          disabled={disabled || enhancing}
+        />
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <PromptEnhancerControls
             mode={mode}
-            onModeChange={setMode}
-            autoDetectedCoding={autoDetectedCoding}
             enhancing={enhancing}
             canUndo={canUndo}
             showCompare={showCompare}
@@ -176,25 +165,62 @@ function ChatInput({
             onEnhance={() => enhance(text, setText)}
             onUndo={() => undo(setText)}
             disabled={disabled}
-            compact
+          />
+
+          <MicButton
+            listening={listening}
+            disabled={disabled || enhancing}
+            onClick={() => toggleListening(text)}
           />
 
           {isStreaming ? (
             <button
               type="button"
               onClick={onStop}
-              className="px-5 py-2.5 rounded-xl bg-red-500 hover:bg-red-600 text-white font-semibold text-sm transition shadow-md shadow-red-500/20"
+              aria-label="Stop generating"
+              title="Stop generating"
+              className="w-9 h-9 rounded-full flex items-center justify-center bg-red-500 hover:bg-red-600 text-white transition shadow-md shadow-red-500/20"
             >
-              ⏹ Stop Generating
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="4" y="4" width="16" height="16" rx="2" />
+              </svg>
             </button>
           ) : (
             <button
               type="button"
               onClick={handleSend}
               disabled={disabled || enhancing || (!text.trim() && !attachment)}
-              className="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-semibold text-sm disabled:opacity-50 transition"
+              aria-label="Send message"
+              title="Send message"
+              className="w-9 h-9 rounded-full flex items-center justify-center bg-cyan-500 hover:bg-cyan-400 text-black disabled:opacity-40 transition"
             >
-              {disabled ? "⏳ Sending..." : "🚀 Send"}
+              {disabled ? (
+                <span
+                  className="w-4 h-4 rounded-full border-2 border-black/30 border-t-black animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 19V5" />
+                  <path d="m5 12 7-7 7 7" />
+                </svg>
+              )}
             </button>
           )}
         </div>

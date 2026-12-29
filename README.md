@@ -100,17 +100,16 @@ AskAI/
 ├── client/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── AttachmentMenu.jsx       # Image & PDF file picker
 │   │   │   ├── ChatBubble.jsx           # Streaming Markdown, Edit, Regenerate, Stats & Copy
-│   │   │   ├── ChatInput.jsx            # In-chat composer, Mic, Templates, Enhancer & Stop
+│   │   │   ├── ChatInput.jsx            # Minimal composer bar (+ menu, ✨, 🎙, ↑/■)
 │   │   │   ├── ChatSidebar.jsx          # Search, Pin, Rename, Delete & New Chat sidebar
 │   │   │   ├── CodeBlock.jsx            # Prism syntax highlighting + copy code button
+│   │   │   ├── ComposerMenu.jsx         # + popover (Image, PDF, Templates, Enhance Style)
 │   │   │   ├── FilePreview.jsx          # Image thumbnail & PDF size preview chip
-│   │   │   ├── MicButton.jsx            # Voice dictation toggle button
+│   │   │   ├── MicButton.jsx            # Icon-only voice dictation button
 │   │   │   ├── PromptCompareCard.jsx    # Before vs. Enhanced prompt comparison view
-│   │   │   ├── PromptEnhancerControls.jsx # 4-mode selector, Enhance, Compare & Undo
-│   │   │   ├── PromptTemplatesMenu.jsx  # Saved Prompt Library popover
-│   │   │   ├── SearchBox.jsx            # Home hero composer, Mic & Enhancer
+│   │   │   ├── PromptEnhancerControls.jsx # Sparkle enhance icon + Compare/Undo pills
+│   │   │   ├── SearchBox.jsx            # Home hero composer (+ menu, ✨, 🎙, ↑)
 │   │   │   ├── ThemeToggle.jsx          # Persisted dark/light mode toggle
 │   │   │   └── TypingLoader.jsx         # Pre-stream animated loader
 │   │   ├── hooks/
