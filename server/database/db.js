@@ -1,6 +1,11 @@
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 
 let backend = null;
 
@@ -143,12 +148,12 @@ function mapRowToSession(row) {
   };
 }
 
-async function listSessions() {
+export async function listSessions() {
   const store = getBackend();
   return store.all().map(mapRowToSession);
 }
 
-async function upsertSession(session) {
+export async function upsertSession(session) {
   const store = getBackend();
   const now = Date.now();
   const id = String(session.id);
@@ -185,20 +190,13 @@ async function upsertSession(session) {
   return mapRowToSession(row);
 }
 
-async function deleteSession(id) {
+export async function deleteSession(id) {
   const store = getBackend();
   store.remove(String(id));
 }
 
-async function closeDb() {
+export async function closeDb() {
   if (!backend) return;
   backend.close();
   backend = null;
 }
-
-module.exports = {
-  listSessions,
-  upsertSession,
-  deleteSession,
-  closeDb,
-};

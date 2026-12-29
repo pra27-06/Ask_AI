@@ -1,11 +1,10 @@
-function createRateLimiter({
+export function createRateLimiter({
   windowMs = 60 * 1000,
   max = 30,
   message = "Too many requests. Please wait a moment and try again.",
 } = {}) {
   const hits = new Map();
 
-  // Periodically prune expired entries to prevent unbounded memory growth
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
     for (const [key, entry] of hits.entries()) {
@@ -49,7 +48,3 @@ function createRateLimiter({
     next();
   };
 }
-
-module.exports = {
-  createRateLimiter,
-};

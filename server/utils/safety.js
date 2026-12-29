@@ -15,13 +15,13 @@ const blockedWords = [
   "drugs",
 ];
 
-function isBlocked(text) {
+export function isBlocked(text) {
   if (typeof text !== "string") return false;
   const lower = text.toLowerCase();
   return blockedWords.some((word) => lower.includes(word));
 }
 
-function funnyReply() {
+export function funnyReply() {
   const replies = [
     "😂 Nice try detective... AskAI doesn't unlock villain mode.",
     "🚀 Let's build something awesome instead.",
@@ -32,8 +32,3 @@ function funnyReply() {
 
   return replies[Math.floor(Math.random() * replies.length)];
 }
-
-module.exports = {
-  isBlocked,
-  funnyReply,
-};

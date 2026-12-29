@@ -1,30 +1,27 @@
-const path = require("path");
-require("dotenv").config({ path: path.join(__dirname, ".env") });
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import express from "express";
+import cors from "cors";
+import multer from "multer";
 
-const express = require("express");
-const cors = require("cors");
-const multer = require("multer");
-
-const {
+import {
   askGemini,
   streamGemini,
   buildChatPrompt,
   buildEnhancePrompt,
   normalizeEnhanceMode,
   normalizePersona,
-} = require("./ai/gemini");
-const { uploadRouter } = require("./routes/upload");
-const { sessionsRouter } = require("./routes/sessions");
-const { isBlocked, funnyReply } = require("./utils/safety");
-const { createRateLimiter } = require("./middleware/rateLimit");
+} from "./ai/gemini.js";
+import { uploadRouter } from "./routes/upload.js";
+import { sessionsRouter } from "./routes/sessions.js";
+import { isBlocked, funnyReply } from "./utils/safety.js";
+import { createRateLimiter } from "./middleware/rateLimit.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(__dirname, ".env") });
 
 const MAX_PROMPT_LENGTH = 15000;
-
-function asMiddleware(fnOrMod, name) {
-  if (typeof fnOrMod === "function") return fnOrMod;
-  if (fnOrMod && typeof fnOrMod.default === "function") return fnOrMod.default;
-  throw new TypeError(`Expected middleware function for "${name}", got ${typeof fnOrMod}`);
-}
 
 function validateChatPayload(body) {
   const {
@@ -54,7 +51,7 @@ function validateChatPayload(body) {
   };
 }
 
-function createApp() {
+export function createApp() {
   const app = express();
   app.set("trust proxy", 1);
 
@@ -63,9 +60,8 @@ function createApp() {
     .map((o) => o.trim())
     .filter(Boolean);
 
-  const corsMiddleware = asMiddleware(cors, "cors");
   app.use(
-    corsMiddleware({
+    cors({
       origin(origin, callback) {
         if (
           !origin ||
@@ -102,8 +98,8 @@ function createApp() {
     message: "Too many file uploads. Please wait a minute before trying again.",
   });
 
-  app.use("/api/upload", uploadRateLimit, asMiddleware(uploadRouter, "uploadRouter"));
-  app.use("/api/sessions", asMiddleware(sessionsRouter, "sessionsRouter"));
+  app.use("/api/upload", uploadRateLimit, uploadRouter);
+  app.use("/api/sessions", sessionsRouter);
 
   app.get("/", (req, res) => {
     res.send("🚀 AskAI Backend Running");
@@ -297,5 +293,3 @@ function createApp() {
 
   return app;
 }
-
-module.exports = { createApp };

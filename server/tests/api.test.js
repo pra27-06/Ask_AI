@@ -1,19 +1,19 @@
-const { describe, it, before, after } = require("node:test");
-const assert = require("node:assert/strict");
-const http = require("node:http");
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
 
 process.env.DB_PATH = ":memory:";
 process.env.RATE_LIMIT_MAX = "50";
 process.env.UPLOAD_RATE_LIMIT_MAX = "50";
 
-const { createApp } = require("../app");
-const { closeDb } = require("../database/db");
-const {
+import { createApp } from "../app.js";
+import { closeDb } from "../database/db.js";
+import {
   buildEnhancePrompt,
   buildChatPrompt,
   normalizeEnhanceMode,
   normalizePersona,
-} = require("../ai/gemini");
+} from "../ai/gemini.js";
 
 let server;
 let baseUrl;

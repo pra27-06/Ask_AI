@@ -1,10 +1,10 @@
-const fs = require("fs");
-const path = require("path");
-const { GoogleGenerativeAI } = require("@google/generative-ai");
+import fs from "node:fs";
+import path from "node:path";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
 const MODEL_NAME = "gemini-2.5-flash";
 const MAX_HISTORY_MESSAGES = 20;
-const MAX_PDF_CONTEXT_CHARS = 40000;
+export const MAX_PDF_CONTEXT_CHARS = 40000;
 
 const ENHANCE_MODE_INSTRUCTIONS = {
   balanced: {
@@ -29,7 +29,7 @@ const ENHANCE_MODE_INSTRUCTIONS = {
   },
 };
 
-const PERSONA_PRESETS = {
+export const PERSONA_PRESETS = {
   general: {
     label: "General Assistant",
     instruction:
@@ -57,7 +57,7 @@ function getModel() {
 
   if (!apiKey || apiKey === "YOUR_GEMINI_API_KEY") {
     throw new Error(
-      "GEMINI_API_KEY is missing or not configured in server/.env."
+      "GEMINI_API_KEY is missing or not configured in server environment."
     );
   }
 
@@ -65,7 +65,7 @@ function getModel() {
   return genAI.getGenerativeModel({ model: MODEL_NAME });
 }
 
-function normalizeEnhanceMode(mode) {
+export function normalizeEnhanceMode(mode) {
   if (typeof mode !== "string") return "balanced";
   const key = mode.trim().toLowerCase();
   return Object.prototype.hasOwnProperty.call(ENHANCE_MODE_INSTRUCTIONS, key)
@@ -73,7 +73,7 @@ function normalizeEnhanceMode(mode) {
     : "balanced";
 }
 
-function normalizePersona(persona) {
+export function normalizePersona(persona) {
   if (typeof persona !== "string") return "general";
   const key = persona.trim().toLowerCase();
   return Object.prototype.hasOwnProperty.call(PERSONA_PRESETS, key)
@@ -81,7 +81,7 @@ function normalizePersona(persona) {
     : "general";
 }
 
-function buildEnhancePrompt(userPrompt, mode = "balanced") {
+export function buildEnhancePrompt(userPrompt, mode = "balanced") {
   const normalizedMode = normalizeEnhanceMode(mode);
   const { label, guidance } = ENHANCE_MODE_INSTRUCTIONS[normalizedMode];
 
@@ -123,7 +123,7 @@ function formatHistory(history = []) {
     .join("\n");
 }
 
-function buildChatPrompt({
+export function buildChatPrompt({
   prompt,
   history = [],
   documentContext = null,
@@ -197,11 +197,7 @@ async function withGeminiRetry(fn, { signal, retries = 2, delayMs = 700 } = {}) 
   throw lastErr;
 }
 
-// -------------------------
-// Normal Chat / Text
-// -------------------------
-
-async function askGemini(prompt) {
+export async function askGemini(prompt) {
   const model = getModel();
   const result = await withGeminiRetry(() => model.generateContent(prompt));
   const text = result?.response?.text?.();
@@ -213,11 +209,7 @@ async function askGemini(prompt) {
   return text;
 }
 
-// -------------------------
-// Streaming Chat
-// -------------------------
-
-async function streamGemini(prompt, { onChunk, signal } = {}) {
+export async function streamGemini(prompt, { onChunk, signal } = {}) {
   const model = getModel();
   const result = await withGeminiRetry(
     () => model.generateContentStream(prompt),
@@ -246,10 +238,6 @@ async function streamGemini(prompt, { onChunk, signal } = {}) {
   return fullText;
 }
 
-// -------------------------
-// Image Analysis
-// -------------------------
-
 function resolveImageMimeType(filePath, providedMimeType) {
   const supported = new Set([
     "image/jpeg",
@@ -273,7 +261,12 @@ function resolveImageMimeType(filePath, providedMimeType) {
   return "image/jpeg";
 }
 
-async function analyzeImage(filePath, prompt, providedMimeType, history = []) {
+export async function analyzeImage(
+  filePath,
+  prompt,
+  providedMimeType,
+  history = []
+) {
   const model = getModel();
   const imageBuffer = fs.readFileSync(filePath);
   const mimeType = resolveImageMimeType(filePath, providedMimeType);
@@ -303,11 +296,7 @@ async function analyzeImage(filePath, prompt, providedMimeType, history = []) {
   return text;
 }
 
-// -------------------------
-// PDF Analysis (Text + Scanned Inline Fallback)
-// -------------------------
-
-async function analyzePdfText(
+export async function analyzePdfText(
   extractedText,
   prompt,
   metadata = {},
@@ -349,7 +338,7 @@ ${prompt}
   return askGemini(pdfPrompt);
 }
 
-async function analyzePdfInline(
+export async function analyzePdfInline(
   filePath,
   prompt,
   metadata = {},
@@ -385,17 +374,3 @@ ${prompt}`;
 
   return text;
 }
-
-module.exports = {
-  askGemini,
-  streamGemini,
-  analyzeImage,
-  analyzePdfText,
-  analyzePdfInline,
-  buildChatPrompt,
-  buildEnhancePrompt,
-  normalizeEnhanceMode,
-  normalizePersona,
-  PERSONA_PRESETS,
-  MAX_PDF_CONTEXT_CHARS,
-};

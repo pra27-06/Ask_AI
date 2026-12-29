@@ -1,19 +1,21 @@
-const express = require("express");
-const multer = require("multer");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
-const { PDFParse } = require("pdf-parse");
+import express from "express";
+import multer from "multer";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PDFParse } from "pdf-parse";
 
-const {
+import {
   analyzeImage,
   analyzePdfText,
   analyzePdfInline,
   MAX_PDF_CONTEXT_CHARS,
-} = require("../ai/gemini");
-const { isBlocked, funnyReply } = require("../utils/safety");
+} from "../ai/gemini.js";
+import { isBlocked, funnyReply } from "../utils/safety.js";
 
-const router = express.Router();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const uploadRouter = express.Router();
 
 const uploadsDir = process.env.VERCEL
   ? path.join(os.tmpdir(), "askai-uploads")
@@ -123,7 +125,7 @@ async function extractPdfContent(filePath) {
   }
 }
 
-router.post("/", upload.single("file"), async (req, res) => {
+uploadRouter.post("/", upload.single("file"), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -184,7 +186,6 @@ router.post("/", upload.single("file"), async (req, res) => {
       }
 
       if (!pdfData.hasText) {
-        // Fallback: send scanned/image PDF directly to Gemini multimodal reader
         const reply = await analyzePdfInline(
           req.file.path,
           prompt,
@@ -253,7 +254,3 @@ router.post("/", upload.single("file"), async (req, res) => {
     }
   }
 });
-
-module.exports = {
-  uploadRouter: router,
-};

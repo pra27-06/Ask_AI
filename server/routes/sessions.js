@@ -1,13 +1,13 @@
-const express = require("express");
-const {
+import express from "express";
+import {
   listSessions,
   upsertSession,
   deleteSession,
-} = require("../database/db");
+} from "../database/db.js";
 
-const router = express.Router();
+export const sessionsRouter = express.Router();
 
-router.get("/", async (req, res) => {
+sessionsRouter.get("/", async (req, res) => {
   try {
     const sessions = await listSessions();
     res.json({ success: true, sessions });
@@ -20,7 +20,7 @@ router.get("/", async (req, res) => {
   }
 });
 
-router.put("/:id", async (req, res) => {
+sessionsRouter.put("/:id", async (req, res) => {
   try {
     const { id } = req.params;
     if (!id || id.length > 100) {
@@ -46,7 +46,7 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-router.delete("/:id", async (req, res) => {
+sessionsRouter.delete("/:id", async (req, res) => {
   try {
     await deleteSession(req.params.id);
     res.json({ success: true });
@@ -58,7 +58,3 @@ router.delete("/:id", async (req, res) => {
     });
   }
 });
-
-module.exports = {
-  sessionsRouter: router,
-};
