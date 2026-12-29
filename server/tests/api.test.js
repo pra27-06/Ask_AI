@@ -6,7 +6,7 @@ process.env.DB_PATH = ":memory:";
 process.env.RATE_LIMIT_MAX = "50";
 process.env.UPLOAD_RATE_LIMIT_MAX = "50";
 
-const { createApp } = require("../server");
+const { createApp } = require("../app");
 const { closeDb } = require("../database/db");
 const {
   buildEnhancePrompt,
