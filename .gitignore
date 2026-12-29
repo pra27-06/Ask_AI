@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 
+# Vercel local link metadata
+.vercel
+
 # Environment variables
 .env
 .env.*
@@ -21,3 +24,6 @@ server/data/
 *.log
 .DS_Store
 Thumbs.db
+
+.vercel
+.env*

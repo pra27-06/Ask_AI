@@ -1,13 +1,99 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const sqlite3 = require("sqlite3");
-const { open } = require("sqlite");
 
-let dbPromise = null;
+let backend = null;
 
-async function getDb() {
-  if (dbPromise) return dbPromise;
+function createSqliteBackend(DatabaseSync, filename) {
+  if (filename !== ":memory:") {
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+  }
+
+  const db = new DatabaseSync(filename);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      persona TEXT NOT NULL DEFAULT 'general',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      messages_json TEXT NOT NULL,
+      document_context_json TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  const selectAllStmt = db.prepare(
+    `SELECT * FROM sessions ORDER BY pinned DESC, updated_at DESC`
+  );
+  const selectOneStmt = db.prepare(`SELECT * FROM sessions WHERE id = ?`);
+  const upsertStmt = db.prepare(`
+    INSERT INTO sessions (id, title, persona, pinned, messages_json, document_context_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      persona = excluded.persona,
+      pinned = excluded.pinned,
+      messages_json = excluded.messages_json,
+      document_context_json = excluded.document_context_json,
+      updated_at = excluded.updated_at
+  `);
+  const deleteStmt = db.prepare(`DELETE FROM sessions WHERE id = ?`);
+
+  return {
+    all() {
+      return selectAllStmt.all();
+    },
+    get(id) {
+      return selectOneStmt.get(id);
+    },
+    upsert(row) {
+      upsertStmt.run(
+        row.id,
+        row.title,
+        row.persona,
+        row.pinned,
+        row.messages_json,
+        row.document_context_json,
+        row.created_at,
+        row.updated_at
+      );
+    },
+    remove(id) {
+      deleteStmt.run(id);
+    },
+    close() {
+      db.close();
+    },
+  };
+}
+
+function createMemoryBackend() {
+  const store = new Map();
+  return {
+    all() {
+      return Array.from(store.values()).sort((a, b) => {
+        if (a.pinned !== b.pinned) return b.pinned - a.pinned;
+        return b.updated_at - a.updated_at;
+      });
+    },
+    get(id) {
+      return store.get(id) || null;
+    },
+    upsert(row) {
+      store.set(row.id, { ...row });
+    },
+    remove(id) {
+      store.delete(id);
+    },
+    close() {
+      store.clear();
+    },
+  };
+}
+
+function getBackend() {
+  if (backend) return backend;
 
   const configuredPath = process.env.DB_PATH;
   const filename =
@@ -16,30 +102,15 @@ async function getDb() {
       ? path.join(os.tmpdir(), "askai.sqlite")
       : path.join(__dirname, "../data/askai.sqlite"));
 
-  if (filename !== ":memory:") {
-    fs.mkdirSync(path.dirname(filename), { recursive: true });
+  try {
+    const { DatabaseSync } = require("node:sqlite");
+    backend = createSqliteBackend(DatabaseSync, filename);
+  } catch (err) {
+    console.warn("node:sqlite unavailable, using in-memory store:", err.message);
+    backend = createMemoryBackend();
   }
 
-  dbPromise = open({
-    filename,
-    driver: sqlite3.Database,
-  }).then(async (db) => {
-    await db.exec(`
-      CREATE TABLE IF NOT EXISTS sessions (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        persona TEXT NOT NULL DEFAULT 'general',
-        pinned INTEGER NOT NULL DEFAULT 0,
-        messages_json TEXT NOT NULL,
-        document_context_json TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-    `);
-    return db;
-  });
-
-  return dbPromise;
+  return backend;
 }
 
 function mapRowToSession(row) {
@@ -73,15 +144,12 @@ function mapRowToSession(row) {
 }
 
 async function listSessions() {
-  const db = await getDb();
-  const rows = await db.all(
-    `SELECT * FROM sessions ORDER BY pinned DESC, updated_at DESC`
-  );
-  return rows.map(mapRowToSession);
+  const store = getBackend();
+  return store.all().map(mapRowToSession);
 }
 
 async function upsertSession(session) {
-  const db = await getDb();
+  const store = getBackend();
   const now = Date.now();
   const id = String(session.id);
   const title =
@@ -102,48 +170,33 @@ async function upsertSession(session) {
   const createdAt = Number(session.createdAt) || now;
   const updatedAt = Number(session.updatedAt) || now;
 
-  await db.run(
-    `
-    INSERT INTO sessions (id, title, persona, pinned, messages_json, document_context_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      title = excluded.title,
-      persona = excluded.persona,
-      pinned = excluded.pinned,
-      messages_json = excluded.messages_json,
-      document_context_json = excluded.document_context_json,
-      updated_at = excluded.updated_at
-    `,
-    [
-      id,
-      title,
-      persona,
-      pinned,
-      messagesJson,
-      docContextJson,
-      createdAt,
-      updatedAt,
-    ]
-  );
+  store.upsert({
+    id,
+    title,
+    persona,
+    pinned,
+    messages_json: messagesJson,
+    document_context_json: docContextJson,
+    created_at: createdAt,
+    updated_at: updatedAt,
+  });
 
-  const row = await db.get(`SELECT * FROM sessions WHERE id = ?`, [id]);
+  const row = store.get(id);
   return mapRowToSession(row);
 }
 
 async function deleteSession(id) {
-  const db = await getDb();
-  await db.run(`DELETE FROM sessions WHERE id = ?`, [String(id)]);
+  const store = getBackend();
+  store.remove(String(id));
 }
 
 async function closeDb() {
-  if (!dbPromise) return;
-  const db = await dbPromise;
-  dbPromise = null;
-  await db.close();
+  if (!backend) return;
+  backend.close();
+  backend = null;
 }
 
 module.exports = {
-  getDb,
   listSessions,
   upsertSession,
   deleteSession,
